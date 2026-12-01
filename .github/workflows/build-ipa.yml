@@ -1,0 +1,78 @@
+name: Build PASIYA SENSI iOS IPA
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Compile Native ARM64 iOS IPA (Xcode)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Ensure XcodeGen Installed
+        run: |
+          if ! command -v xcodegen &> /dev/null; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build Native ARM64 Release App
+        run: |
+          xcodebuild clean build \
+            -project PasiyaSensi.xcodeproj \
+            -scheme PasiyaSensi \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Ad-Hoc Linker Sign & Package Payload IPA
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/PasiyaSensi.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Error: PasiyaSensi.app was not found at $APP_PATH"
+            exit 1
+          fi
+          # Apply clean ad-hoc signature for Sideloadly / AltStore / ESign / Scarlet / Feather / TrollStore
+          codesign --force --deep --sign - "$APP_PATH"
+          rm -rf Payload PasiyaSensi.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/PasiyaSensi.app
+          zip -r9 PasiyaSensi.ipa Payload
+          ls -lh PasiyaSensi.ipa
+
+      - name: Upload PasiyaSensi.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PasiyaSensi-iOS-IPA
+          path: PasiyaSensi.ipa
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish GitHub Release with Direct IPA Download
+        uses: softprops/action-gh-release@v2
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        with:
+          tag_name: v2.5.${{ github.run_number }}
+          name: "PASIYA SENSI PRO v2.5.${{ github.run_number }} (Native iOS IPA)"
+          body: |
+            ## 🔥 PASIYA SENSI PRO — Native iOS `.ipa`
+            - **Architecture:** Pure Swift / SwiftUI Native `arm64` (iOS 15.0 – iOS 18+)
+            - **Install With:** Sideloadly, AltStore, SideStore, ESign, Scarlet, Feather, or TrollStore
+            - **Security:** AES-256-GCM Hardware Keychain + Face ID Vault + Zero-Ban Sandbox Architecture
+          files: PasiyaSensi.ipa
